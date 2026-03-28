@@ -91,5 +91,5 @@ def login(user: UserLogin):
 def search(q: str = Query(..., min_length=1), top_k: int = 12):
     if search_engine is None:
         raise HTTPException(status_code=503, detail="Search engine not ready")
-    results = search_engine.search(query=q, top_k=top_k)
-    return {"query": q, "total": len(results), "results": results}
+    result = search_engine.search(query=q, top_k=top_k)
+    return {"query": q, "total": len(result["results"]), **result}

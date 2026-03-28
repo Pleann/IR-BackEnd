@@ -18,7 +18,7 @@ class RecipeSearchEngine:
         print("📥 Loading pkl...")
         with open(pkl_path, "rb") as f:
             self.df = pickle.load(f)
-            self.df = self.df.sample(n=200_000, random_state=42).reset_index(drop=True)
+            self.df = self.df.sample(n=150_000, random_state=42).reset_index(drop=True)
         self._build_index()
 
     def _build_index(self):

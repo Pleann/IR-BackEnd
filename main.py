@@ -199,6 +199,11 @@ def get_folder_bookmarks(folder_id: int, user_id: int = Depends(get_current_user
             "recipe_id": b.recipe_id,
             "folder_id": b.folder_id,
             "rating": b.rating,
+            "recipe_name": b.recipe_name or "",
+            "recipe_image": b.recipe_image or "",
+            "recipe_category": b.recipe_category or "",
+            "recipe_ingredients": b.recipe_ingredients or "",
+            "recipe_instructions": b.recipe_instructions or "",
             "created_at": str(b.created_at),
         }
         for b in bookmarks
@@ -241,7 +246,12 @@ def create_bookmark(data: dict, user_id: int = Depends(get_current_user)):
         user_id=user_id,
         recipe_id=data["recipe_id"],
         folder_id=data.get("folder_id"),
-        rating=data.get("rating")
+        rating=data.get("rating"),
+        recipe_name = data.get("recipe_name", ""),
+        recipe_image = data.get("recipe_image", ""),
+        recipe_category=data.get("recipe_category", ""),
+        recipe_ingredients=data.get("recipe_ingredients", ""),
+        recipe_instructions=data.get("recipe_instructions", ""),
     )
     db.add(bookmark)
     db.commit()

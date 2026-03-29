@@ -104,6 +104,7 @@ def search(q: str = Query(..., min_length=1), top_k: int = 12):
 
 @app.get("/folders")
 def get_folders(user_id: int = Depends(get_current_user)):
+    print("user_id from token:", user_id)
     db = SessionLocal()
     folders = db.query(models.Folder).filter(models.Folder.user_id == user_id).all()
     return [{"folder_id": f.folder_id, "folder_name": f.folder_name, "created_at": str(f.created_at)} for f in folders]

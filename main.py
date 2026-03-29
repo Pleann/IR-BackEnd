@@ -10,10 +10,11 @@ from services.search_service import RecipeSearchEngine
 from contextlib import asynccontextmanager
 from typing import Optional, AsyncGenerator
 from auth.auth import decode_token
+from services.recommender_service import RecommenderService
 
 
-app = FastAPI()
 search_engine: RecipeSearchEngine = None
+recommender: RecommenderService = None
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -21,6 +22,12 @@ async def lifespan(app: FastAPI):
     search_engine = RecipeSearchEngine()
     yield
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    global search_engine, recommender
+    search_engine = RecipeSearchEngine()
+    recommender = RecommenderService()
+    yield
 
 app = FastAPI(lifespan=lifespan)
 
@@ -286,3 +293,52 @@ def delete_bookmark(bookmark_id: int, user_id: int = Depends(get_current_user)):
     db.delete(bookmark)
     db.commit()
     return {"message": "Bookmark deleted"}
+
+@app.get("/recommendations")
+def get_recommendations(
+    category: str = None,
+    user_id: int = Depends(get_current_user)
+):
+    db = SessionLocal()
+    all_bookmarks = db.query(models.Bookmark).filter(
+        models.Bookmark.user_id == user_id
+    ).all()
+
+    if not all_bookmarks:
+        return {
+            "all_folders": [],
+            "category": [],
+            "top_category": None,
+            "random": [],
+            "has_bookmarks": False
+        }
+
+    all_recipe_ids = [b.recipe_id for b in all_bookmarks]
+    exclude = set(all_recipe_ids)
+    top_category = category if category else recommender.get_top_category(all_recipe_ids)
+
+    return {
+        "all_folders": recommender.recommend_from_ids(all_recipe_ids, limit=8),
+        "category": recommender.get_by_category(top_category, limit=8, exclude_ids=exclude) if top_category else [],
+        "top_category": top_category,
+        "random": recommender.get_random(limit=8, exclude_ids=exclude),
+        "has_bookmarks": True
+    }
+
+@app.get("/folders/{folder_id}/suggestions")
+def get_folder_suggestions(folder_id: int, user_id: int = Depends(get_current_user)):
+    db = SessionLocal()
+    folder_bookmarks = db.query(models.Bookmark).filter(
+        models.Bookmark.user_id == user_id,
+        models.Bookmark.folder_id == folder_id
+    ).all()
+    if not folder_bookmarks:
+        return {"suggestions": [], "message": "No bookmarks in this folder"}
+    recipe_ids = [b.recipe_id for b in folder_bookmarks]
+    suggestions = recommender.recommend_from_ids(recipe_ids, limit=8)
+    return {"suggestions": suggestions}
+
+@app.get("/categories")
+def get_categories(user_id: int = Depends(get_current_user)):
+    categories = sorted(recommender.df["category"].dropna().unique().tolist())
+    return {"categories": categories}

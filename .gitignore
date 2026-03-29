@@ -1,4 +1,6 @@
 recipes_final_for_search.csv
 cleaned_ready_for_es.pkl
-.pkl
-.zip
+lgbm_model.txt
+recipe_id_to_idx.pkl
+svd.pkl
+tfidf.pkl

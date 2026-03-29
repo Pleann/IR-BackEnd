@@ -55,7 +55,12 @@ class Bookmark(Base):
     recipe_id = Column(Integer, nullable=False)
     folder_id = Column(Integer, ForeignKey("folders.folder_id", ondelete="SET NULL"), nullable=True)
     rating = Column(Integer)
+    recipe_name = Column(String(500), nullable=True)
+    recipe_image = Column(Text, nullable=True)
     created_at = Column(TIMESTAMP, server_default=func.now())
+    recipe_category = Column(String(255), nullable=True)
+    recipe_ingredients = Column(Text, nullable=True)
+    recipe_instructions = Column(Text, nullable=True)
 
     # constraints
     __table_args__ = (

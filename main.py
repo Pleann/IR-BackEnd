@@ -56,6 +56,38 @@ def get_current_user(token: str = Header(..., alias="Authorization")):
 def fetch_recipes(page: int = 1, limit: int = 8):
     return get_recipes(page, limit)
 
+@app.get("/recipes/{recipe_id}")
+def get_recipe(recipe_id: int):
+    if search_engine is None:
+        raise HTTPException(status_code=503, detail="Search engine not ready")
+    # search by RecipeId in the 150k sample
+    match = search_engine.df[search_engine.df["RecipeId"] == recipe_id]
+    if match.empty:
+        # return a placeholder instead of 404 so frontend doesn't break
+        return {
+            "RecipeId": recipe_id,
+            "Name": f"Recipe #{recipe_id}",
+            "Images": "",
+            "Description": "This recipe is not available in the current index.",
+            "RecipeCategory": "",
+            "Ingredients": "",
+            "TotalTime": "",
+            "AggregatedRating": 0.0,
+        }
+    row = match.iloc[0]
+    ingredients = row.get("RecipeIngredientParts", [])
+    return {
+        "RecipeId": int(row["RecipeId"]),
+        "Name": str(row.get("Name", "")),
+        "Images": str(row.get("Images", "")),
+        "Description": str(row.get("Description", "")),
+        "RecipeCategory": str(row.get("RecipeCategory", "")),
+        "Ingredients": ", ".join(ingredients) if isinstance(ingredients, list) else str(ingredients),
+        "Instructions": str(row.get("RecipeInstructions", "")),
+        "TotalTime": str(row.get("TotalTime", "")),
+        "AggregatedRating": float(row.get("AggregatedRating", 0) or 0),
+    }
+
 @app.post("/register")
 def register(user: UserRegister):
     db = SessionLocal()
@@ -104,7 +136,7 @@ def search(q: str = Query(..., min_length=1), top_k: int = 12):
 
 @app.get("/folders")
 def get_folders(user_id: int = Depends(get_current_user)):
-    print("user_id from token:", user_id)
+    # print("user_id from token:", user_id)
     db = SessionLocal()
     folders = db.query(models.Folder).filter(models.Folder.user_id == user_id).all()
     return [{"folder_id": f.folder_id, "folder_name": f.folder_name, "created_at": str(f.created_at)} for f in folders]
@@ -153,3 +185,104 @@ def delete_folder(folder_id: int, user_id: int = Depends(get_current_user)):
     db.delete(folder)
     db.commit()
     return {"message": "Folder deleted"}
+
+@app.get("/folders/{folder_id}/bookmarks")
+def get_folder_bookmarks(folder_id: int, user_id: int = Depends(get_current_user)):
+    db = SessionLocal()
+    bookmarks = db.query(models.Bookmark).filter(
+        models.Bookmark.user_id == user_id,
+        models.Bookmark.folder_id == folder_id
+    ).all()
+    return [
+        {
+            "bookmark_id": b.bookmark_id,
+            "recipe_id": b.recipe_id,
+            "folder_id": b.folder_id,
+            "rating": b.rating,
+            "recipe_name": b.recipe_name or "",
+            "recipe_image": b.recipe_image or "",
+            "recipe_category": b.recipe_category or "",
+            "recipe_ingredients": b.recipe_ingredients or "",
+            "recipe_instructions": b.recipe_instructions or "",
+            "created_at": str(b.created_at),
+        }
+        for b in bookmarks
+    ]
+
+@app.get("/bookmarks")
+def get_bookmarks(sort: str = "rating", user_id: int = Depends(get_current_user)):
+    db = SessionLocal()
+    bookmarks = db.query(models.Bookmark).filter(
+        models.Bookmark.user_id == user_id
+    ).all()
+
+    result = []
+    for b in bookmarks:
+        result.append({
+            "bookmark_id": b.bookmark_id,
+            "recipe_id": b.recipe_id,
+            "folder_id": b.folder_id,
+            "rating": b.rating,
+            "created_at": str(b.created_at),
+        })
+
+    if sort == "rating":
+        result.sort(key=lambda x: x["rating"] or 0, reverse=True)
+    else:
+        result.sort(key=lambda x: x["created_at"], reverse=True)
+
+    return result
+
+@app.post("/bookmarks")
+def create_bookmark(data: dict, user_id: int = Depends(get_current_user)):
+    db = SessionLocal()
+    existing = db.query(models.Bookmark).filter(
+        models.Bookmark.user_id == user_id,
+        models.Bookmark.recipe_id == data["recipe_id"]
+    ).first()
+    if existing:
+        raise HTTPException(status_code=400, detail="Already bookmarked")
+    bookmark = models.Bookmark(
+        user_id=user_id,
+        recipe_id=data["recipe_id"],
+        folder_id=data.get("folder_id"),
+        rating=data.get("rating"),
+        recipe_name = data.get("recipe_name", ""),
+        recipe_image = data.get("recipe_image", ""),
+        recipe_category=data.get("recipe_category", ""),
+        recipe_ingredients=data.get("recipe_ingredients", ""),
+        recipe_instructions=data.get("recipe_instructions", ""),
+    )
+    db.add(bookmark)
+    db.commit()
+    db.refresh(bookmark)
+    return {"bookmark_id": bookmark.bookmark_id, "recipe_id": bookmark.recipe_id}
+
+@app.put("/bookmarks/{bookmark_id}")
+def update_bookmark(bookmark_id: int, data: dict, user_id: int = Depends(get_current_user)):
+    db = SessionLocal()
+    bookmark = db.query(models.Bookmark).filter(
+        models.Bookmark.bookmark_id == bookmark_id,
+        models.Bookmark.user_id == user_id
+    ).first()
+    if not bookmark:
+        raise HTTPException(status_code=404, detail="Bookmark not found")
+    if "folder_id" in data:
+        bookmark.folder_id = data["folder_id"]
+    if "rating" in data:
+        bookmark.rating = data["rating"]
+    db.commit()
+    return {"bookmark_id": bookmark.bookmark_id}
+
+@app.delete("/bookmarks/{bookmark_id}")
+def delete_bookmark(bookmark_id: int, user_id: int = Depends(get_current_user)):
+    db = SessionLocal()
+    bookmark = db.query(models.Bookmark).filter(
+        models.Bookmark.bookmark_id == bookmark_id,
+        models.Bookmark.user_id == user_id
+    ).first()
+    if not bookmark:
+        raise HTTPException(status_code=404, detail="Bookmark not found")
+    db.delete(bookmark)
+    db.commit()
+    return {"message": "Bookmark deleted"}

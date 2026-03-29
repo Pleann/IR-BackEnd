@@ -94,6 +94,7 @@ class RecipeSearchEngine:
                 "Description": str(row.get("Description", "")),
                 "AggregatedRating": float(row.get("AggregatedRating", 0) or 0),
                 "ReviewCount": int(row.get("ReviewCount", 0) or 0),
+                "Instructions": str(row.get("RecipeInstructions", "")),
             })
 
         return {

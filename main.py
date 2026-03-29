@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from database.db import SessionLocal, engine, Base
 import database.models as models
 
@@ -6,8 +6,23 @@ from auth.schemas import UserRegister, UserLogin
 from auth.auth import hash_password, verify_password, create_access_token
 from fastapi.middleware.cors import CORSMiddleware
 from services.recipe_service import get_recipes
+from services.search_service import RecipeSearchEngine
+from contextlib import asynccontextmanager
+from typing import Optional, AsyncGenerator
+
 
 app = FastAPI()
+search_engine: RecipeSearchEngine = None
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    global search_engine
+    search_engine = RecipeSearchEngine()
+    yield
+
+
+app = FastAPI(lifespan=lifespan)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -71,3 +86,10 @@ def login(user: UserLogin):
     token = create_access_token({"user_id": db_user.user_id})
 
     return {"access_token": token, "token_type": "bearer"}
+
+@app.get("/search")
+def search(q: str = Query(..., min_length=1), top_k: int = 12):
+    if search_engine is None:
+        raise HTTPException(status_code=503, detail="Search engine not ready")
+    result = search_engine.search(query=q, top_k=top_k)
+    return {"query": q, "total": len(result["results"]), **result}

@@ -1,12 +1,9 @@
 import pickle
 import re
 import numpy as np
-import pandas as pd
-from pathlib import Path
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import cosine_similarity
+from rank_bm25 import BM25Okapi
+from spellchecker import SpellChecker
 
-# ---- mirrors your ES field weights: Name^5, Ingredients^2, Instructions^1 ----
 FIELD_WEIGHTS = {
     "Name_clean": 5,
     "RecipeIngredientParts_clean": 2,
@@ -18,75 +15,89 @@ class RecipeSearchEngine:
         print("📥 Loading pkl...")
         with open(pkl_path, "rb") as f:
             self.df = pickle.load(f)
-            self.df = self.df.sample(n=150_000, random_state=42).reset_index(drop=True)
+        self.df = self.df.sample(n=150_000, random_state=42).reset_index(drop=True)
+        self.spell = SpellChecker()
         self._build_index()
 
-    def _build_index(self):
-        print("🔨 Building TF-IDF index...")
-        self.vectorizers = {}
-        self.matrices = {}
-
-        for field in FIELD_WEIGHTS:
-            col = self.df[field]
-
-            # If the column contains lists (e.g. RecipeIngredientParts), join them
-            if col.apply(lambda x: isinstance(x, list)).any():
-                col = col.apply(lambda x: " ".join(x) if isinstance(x, list) else str(x) if x else "")
+    def _col_to_tokens(self, series):
+        result = []
+        for val in series:
+            if isinstance(val, list):
+                text = " ".join(val)
             else:
-                col = col.fillna("").astype(str)
+                text = str(val) if val else ""
+            result.append(text.lower().split())
+        return result
 
-            vec = TfidfVectorizer(
-                analyzer="word",
-                ngram_range=(1, 1),
-                min_df=2,
-                sublinear_tf=True,
-            )
-            self.matrices[field] = vec.fit_transform(col)
-            self.vectorizers[field] = vec
-
+    def _build_index(self):
+        print("🔨 Building BM25 index...")
+        self.bm25s = {}
+        for field in FIELD_WEIGHTS:
+            col = self.df[field].fillna("")
+            tokenized = self._col_to_tokens(col)
+            self.bm25s[field] = BM25Okapi(tokenized)
         print(f"✅ Index ready — {len(self.df):,} recipes")
 
-    def search(self, query: str, top_k: int = 12) -> list[dict]:
+    def correct_query(self, query: str) -> tuple[str, str]:
+        """Returns (corrected_query, original_query)"""
+        tokens = query.lower().split()
+        corrected_tokens = []
+        for token in tokens:
+            correction = self.spell.correction(token)
+            # only replace if a correction was found and it's different
+            corrected_tokens.append(correction if correction else token)
+        corrected = " ".join(corrected_tokens)
+        return corrected, query
+
+    def search(self, query: str, top_k: int = 12) -> dict:
         if not query or not query.strip():
             return []
 
         clean_query = re.sub(r"[^a-z0-9\s]", " ", query.lower()).strip()
+        corrected_query, original_query = self.correct_query(clean_query)
 
-        # Compute weighted score across fields
+        # use corrected query for BM25
+        tokens = corrected_query.split()
         combined_scores = np.zeros(len(self.df))
-        for field, weight in FIELD_WEIGHTS.items():
-            q_vec = self.vectorizers[field].transform([clean_query])
-            sims = cosine_similarity(q_vec, self.matrices[field]).flatten()
-            combined_scores += weight * sims
 
-        # Get top_k hits
+        for field, weight in FIELD_WEIGHTS.items():
+            scores = self.bm25s[field].get_scores(tokens)
+            combined_scores += weight * scores
+
         top_indices = np.argpartition(combined_scores, -top_k)[-top_k:]
         top_indices = top_indices[np.argsort(combined_scores[top_indices])[::-1]]
         top_indices = [i for i in top_indices if combined_scores[i] > 0]
 
-        max_score = combined_scores[top_indices[0]] if top_indices else 1.0
+        if not top_indices:
+            return []
+
+        max_score = combined_scores[top_indices[0]]
+
+        # tell frontend if the query was corrected
+        did_correct = corrected_query != original_query
 
         results = []
         for rank, idx in enumerate(top_indices, start=1):
             row = self.df.iloc[idx]
             ingredients = row.get("RecipeIngredientParts", [])
-            if isinstance(ingredients, list):
-                ingredients_str = ", ".join(ingredients)
-            else:
-                ingredients_str = str(ingredients)
+            ingredients_str = ", ".join(ingredients) if isinstance(ingredients, list) else str(ingredients)
 
             results.append({
-                "Rank": rank,
-                "Score": round(float(combined_scores[idx]) / max_score, 4),
-                "RecipeId": row.get("RecipeId"),
-                "Name": row.get("Name"),
-                "TotalTime": row.get("TotalTime"),
-                "RecipeCategory": row.get("RecipeCategory", "Uncategorized"),
+                "Rank": int(rank),
+                "Score": float(round(float(combined_scores[idx]) / max_score, 4)),
+                "RecipeId": int(row.get("RecipeId")) if row.get("RecipeId") is not None else None,
+                "Name": str(row.get("Name", "")),
+                "TotalTime": str(row.get("TotalTime", "")),
+                "RecipeCategory": str(row.get("RecipeCategory", "Uncategorized")),
                 "Ingredients": ingredients_str,
-                "Images": row.get("Images", ""),
-                "Description": row.get("Description", ""),
-                "AggregatedRating": row.get("AggregatedRating", 0),
-                "ReviewCount": row.get("ReviewCount", 0),
+                "Images": str(row.get("Images", "")),
+                "Description": str(row.get("Description", "")),
+                "AggregatedRating": float(row.get("AggregatedRating", 0) or 0),
+                "ReviewCount": int(row.get("ReviewCount", 0) or 0),
             })
 
-        return results
+        return {
+            "results": results,
+            "corrected_query": corrected_query if did_correct else None,
+            "original_query": original_query,
+        }

@@ -153,3 +153,76 @@ def delete_folder(folder_id: int, user_id: int = Depends(get_current_user)):
     db.delete(folder)
     db.commit()
     return {"message": "Folder deleted"}
+
+@app.get("/bookmarks")
+def get_bookmarks(sort: str = "rating", user_id: int = Depends(get_current_user)):
+    db = SessionLocal()
+    bookmarks = db.query(models.Bookmark).filter(
+        models.Bookmark.user_id == user_id
+    ).all()
+
+    result = []
+    for b in bookmarks:
+        result.append({
+            "bookmark_id": b.bookmark_id,
+            "recipe_id": b.recipe_id,
+            "folder_id": b.folder_id,
+            "rating": b.rating,
+            "created_at": str(b.created_at),
+        })
+
+    if sort == "rating":
+        result.sort(key=lambda x: x["rating"] or 0, reverse=True)
+    else:
+        result.sort(key=lambda x: x["created_at"], reverse=True)
+
+    return result
+
+@app.post("/bookmarks")
+def create_bookmark(data: dict, user_id: int = Depends(get_current_user)):
+    db = SessionLocal()
+    existing = db.query(models.Bookmark).filter(
+        models.Bookmark.user_id == user_id,
+        models.Bookmark.recipe_id == data["recipe_id"]
+    ).first()
+    if existing:
+        raise HTTPException(status_code=400, detail="Already bookmarked")
+    bookmark = models.Bookmark(
+        user_id=user_id,
+        recipe_id=data["recipe_id"],
+        folder_id=data.get("folder_id"),
+        rating=data.get("rating")
+    )
+    db.add(bookmark)
+    db.commit()
+    db.refresh(bookmark)
+    return {"bookmark_id": bookmark.bookmark_id, "recipe_id": bookmark.recipe_id}
+
+@app.put("/bookmarks/{bookmark_id}")
+def update_bookmark(bookmark_id: int, data: dict, user_id: int = Depends(get_current_user)):
+    db = SessionLocal()
+    bookmark = db.query(models.Bookmark).filter(
+        models.Bookmark.bookmark_id == bookmark_id,
+        models.Bookmark.user_id == user_id
+    ).first()
+    if not bookmark:
+        raise HTTPException(status_code=404, detail="Bookmark not found")
+    if "folder_id" in data:
+        bookmark.folder_id = data["folder_id"]
+    if "rating" in data:
+        bookmark.rating = data["rating"]
+    db.commit()
+    return {"bookmark_id": bookmark.bookmark_id}
+
+@app.delete("/bookmarks/{bookmark_id}")
+def delete_bookmark(bookmark_id: int, user_id: int = Depends(get_current_user)):
+    db = SessionLocal()
+    bookmark = db.query(models.Bookmark).filter(
+        models.Bookmark.bookmark_id == bookmark_id,
+        models.Bookmark.user_id == user_id
+    ).first()
+    if not bookmark:
+        raise HTTPException(status_code=404, detail="Bookmark not found")
+    db.delete(bookmark)
+    db.commit()
+    return {"message": "Bookmark deleted"}

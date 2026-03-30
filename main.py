@@ -18,12 +18,6 @@ recommender: RecommenderService = None
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global search_engine
-    search_engine = RecipeSearchEngine()
-    yield
-
-@asynccontextmanager
-async def lifespan(app: FastAPI):
     global search_engine, recommender
     search_engine = RecipeSearchEngine()
     recommender = RecommenderService()

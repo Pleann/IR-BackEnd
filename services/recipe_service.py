@@ -1,6 +1,10 @@
 import pandas as pd
+import os
 
-CSV_PATH = "resource/recipes_final_for_search.csv"
+BASE_DIR = os.path.dirname(os.path.dirname(__file__))
+CSV_PATH = os.path.join(BASE_DIR, "resource", "recipes_final_for_search.csv")
+print("CWD:", os.getcwd())
+print("CSV exists:", os.path.exists(CSV_PATH))
 
 # ✅ cache total rows globally
 TOTAL_ROWS = None
@@ -10,10 +14,12 @@ def get_total_rows():
     if TOTAL_ROWS is None:
         with open(CSV_PATH, "r", encoding="utf-8") as f:
             TOTAL_ROWS = sum(1 for _ in f) - 1  # minus header
+            print("running recipe")
     return TOTAL_ROWS
 
 
 def get_recipes(page=1, limit=8):
+    print("running recipe")
     start = (page - 1) * limit
 
     df = pd.read_csv(
